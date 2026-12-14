@@ -107,6 +107,46 @@ def usage_records(
         return records
 
 
+def usage_summary_for_session(
+    session_id: str,
+    *,
+    start_at: float | None = None,
+    path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Aggregate one session's durable ledger calls (read-only).
+
+    Returns ``None`` when the ledger has no records for ``session_id`` — callers
+    treat that as "no usage data", never as zero cost. Book-engine calls whose
+    entry point ran before the usage binding (e.g. ideation) are not attributed
+    to the session, so the summary is a lower bound.
+    """
+    if not session_id:
+        return None
+    path = path or ledger_path()
+    if not path.exists():
+        return None
+    from .metrics import TurnUsage
+
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
+            return None
+        rows = conn.execute(
+            """SELECT started_at, usage_json FROM llm_calls
+               WHERE session_id = ? AND started_at >= ?
+               ORDER BY started_at, call_id""",
+            (session_id, start_at if start_at is not None else 0.0),
+        )
+        collector = TurnUsage()
+        first_seen: float | None = None
+        for stamp, raw in rows:
+            first_seen = stamp if first_seen is None else first_seen
+            collector.calls.append(json.loads(raw))
+        if not collector.calls:
+            return None
+    summary = collector.summary() or {}
+    return {"session_id": session_id, "first_call_at": first_seen, **summary}
+
+
 def merge_records(
     history: list[dict[str, Any]],
     ledger: list[dict[str, Any]],

@@ -41,6 +41,7 @@ after the call that queued it has returned.
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 import logging
@@ -92,6 +93,24 @@ from .streaming import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def book_usage_context(book_id: str):
+    """Bind per-call LLM accounting to a book for the usage ledger.
+
+    Without this binding the ledger records book-engine calls with empty
+    session/source fields, making per-book (and therefore per-tenant) token
+    accounting impossible. Ideation runs before a book id exists and stays
+    unattributed; the summary is therefore a lower bound.
+    """
+    from deeptutor.services.llm.metrics import TurnUsage, current_usage
+
+    token = current_usage.set(TurnUsage(session_id=book_id, source="book"))
+    try:
+        yield
+    finally:
+        current_usage.reset(token)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1571,7 +1590,9 @@ class BookEngine:
     async def _worker_loop(self, book_id: str) -> None:
         from deeptutor.services.workspace.activity import data_activity
 
-        with data_activity():
+        # Background compilation is the bulk of a book's LLM spend; attribute
+        # every call this worker makes to the book in the usage ledger.
+        with data_activity(), book_usage_context(book_id):
             await self._worker_loop_active(book_id)
 
     async def _worker_loop_active(self, book_id: str) -> None:

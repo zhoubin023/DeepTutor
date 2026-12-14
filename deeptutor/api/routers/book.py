@@ -56,6 +56,13 @@ def get_book_engine():
     return resolve()
 
 
+def _usage_binding():
+    """Lazy import so routers without the books module still import cleanly."""
+    from deeptutor.book.engine import book_usage_context
+
+    return book_usage_context
+
+
 def _book_paused_http(exc: BookPausedError) -> HTTPException:
     return HTTPException(
         status_code=409,
@@ -812,6 +819,25 @@ async def get_book(book_id: str, include_blocks: bool = True) -> dict[str, Any]:
     }
 
 
+@router.get("/books/{book_id}/usage")
+async def get_book_usage(book_id: str) -> dict[str, Any]:
+    """Per-book LLM usage summary from the durable ledger.
+
+    Consumed by service integrations (e.g. PowerTutor adapter) to report real
+    token usage. ``usage`` is ``null`` when the book has no attributed calls;
+    ideation-before-book-id calls are not attributed, so totals are a lower
+    bound rather than an authoritative bill.
+    """
+    resolved = _resolve_book_or_404(book_id)
+    if resolved.engine.load_book(book_id) is None:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    from deeptutor.services.llm.usage_ledger import usage_summary_for_session
+
+    usage = await asyncio.to_thread(usage_summary_for_session, book_id)
+    return {"book_id": book_id, "usage": usage}
+
+
 @router.get("/books/{book_id}/spine")
 async def get_spine(book_id: str) -> dict[str, Any]:
     engine = _resolve_book_or_404(book_id).engine
@@ -903,8 +929,12 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
             edited = BookProposal.model_validate(req.proposal)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid proposal: {exc}")
+    book_usage_context = _usage_binding()
     try:
-        book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
+        with book_usage_context(req.book_id):
+            book, spine = await engine.confirm_proposal(
+                book_id=req.book_id, edited_proposal=edited
+            )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -963,8 +993,12 @@ async def compile_page(req: CompilePageRequest) -> dict[str, Any]:
         # Generation command, not an edit — see `_claim_content_mutation`.
         strict=False,
     )
+    book_usage_context = _usage_binding()
     try:
-        page = await engine.compile_page(book_id=req.book_id, page_id=req.page_id, force=req.force)
+        with book_usage_context(req.book_id):
+            page = await engine.compile_page(
+                book_id=req.book_id, page_id=req.page_id, force=req.force
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except ValueError as exc:
@@ -986,13 +1020,15 @@ async def regenerate_block(req: RegenerateBlockRequest) -> dict[str, Any]:
         "regenerate_block",
         extra={"page_id": req.page_id, "block_id": req.block_id},
     )
+    book_usage_context = _usage_binding()
     try:
-        block = await engine.regenerate_block(
-            book_id=req.book_id,
-            page_id=req.page_id,
-            block_id=req.block_id,
-            params_override=req.params_override,
-        )
+        with book_usage_context(req.book_id):
+            block = await engine.regenerate_block(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                block_id=req.block_id,
+                params_override=req.params_override,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
