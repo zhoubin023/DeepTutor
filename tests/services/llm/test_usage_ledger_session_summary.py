@@ -18,9 +18,9 @@ def _make_ledger(path: Path) -> None:
             usage_json TEXT NOT NULL)"""
     )
     rows = [
-        ("c1", 100.0, "bk_1", "", "book", {"call_id": "c1", "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}),
-        ("c2", 101.0, "bk_1", "", "book", {"call_id": "c2", "prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280}),
-        ("c3", 102.0, "bk_2", "", "book", {"call_id": "c3", "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}),
+        ("c1", 100.0, "bk_1", "", "book", {"call_id": "c1", "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150, "estimated": False}),
+        ("c2", 101.0, "bk_1", "", "book", {"call_id": "c2", "prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280, "estimated": False}),
+        ("c3", 102.0, "bk_2", "", "book", {"call_id": "c3", "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "estimated": False}),
     ]
     conn.executemany(
         "INSERT INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)",
