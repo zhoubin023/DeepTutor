@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -21,7 +22,10 @@ def _make_ledger(path: Path) -> None:
         ("c2", 101.0, "bk_1", "", "book", {"call_id": "c2", "prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280}),
         ("c3", 102.0, "bk_2", "", "book", {"call_id": "c3", "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}),
     ]
-    conn.executemany("INSERT INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.executemany(
+        "INSERT INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)",
+        [(call_id, ts, sid, turn, src, json.dumps(usage)) for call_id, ts, sid, turn, src, usage in rows],
+    )
     conn.commit()
     conn.close()
 
