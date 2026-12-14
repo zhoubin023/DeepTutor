@@ -220,6 +220,13 @@ def _writable_kb(kb_name: str) -> tuple[KnowledgeBaseManager, str, Path]:
     return manager_for_resource(resource), resource.name, resource.base_dir
 
 
+class KnowledgeSearchRequest(BaseModel):
+    """Raw chunk retrieval request (no answer synthesis)."""
+
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=10, ge=1, le=50)
+
+
 class KnowledgeBaseInfo(BaseModel):
     id: str | None = None
     name: str
@@ -2714,6 +2721,52 @@ async def connect_kiwix_route(payload: ConnectKiwixRequest) -> dict[str, Any]:
         "zim_name": entry["zim_name"],
         "title": entry["zim_title"],
         "rag_provider": entry["rag_provider"],
+    }
+
+
+@router.post("/knowledge-bases/{kb_name}/search")
+async def search_knowledge_base(
+    kb_name: str,
+    payload: KnowledgeSearchRequest,
+) -> dict[str, Any]:
+    """Return ranked raw chunks from a knowledge base for retrieval evaluation.
+
+    Deliberately exposes ``sources`` only: no answer synthesis, no LLM call.
+    ``rewrite=False`` keeps the query byte-identical so metrics are reproducible.
+    """
+    from deeptutor.multi_user.knowledge_access import resolve_for_rag
+    from deeptutor.services.rag.service import RAGService
+
+    resource = resolve_for_rag(kb_name)
+    if resource is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    try:
+        result = await RAGService(kb_base_dir=str(resource.base_dir)).search(
+            query=payload.query,
+            kb_name=resource.name,
+            top_k=payload.top_k,
+            rewrite=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - upstream failures map to 502
+        raise HTTPException(status_code=502, detail=f"Knowledge base search failed: {exc}") from exc
+    if result.get("error_type") or result.get("needs_reindex"):
+        raise HTTPException(
+            status_code=502, detail=str(result.get("answer") or "Knowledge base search failed")
+        )
+    return {
+        "query": payload.query,
+        "kb_name": resource.name,
+        "provider": result.get("provider"),
+        "sources": [
+            {
+                "chunk_id": source.get("chunk_id", ""),
+                "source": source.get("source", ""),
+                "title": source.get("title", ""),
+                "content": source.get("content", ""),
+                "score": source.get("score", ""),
+            }
+            for source in result.get("sources", [])
+        ],
     }
 
 
